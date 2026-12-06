@@ -17,7 +17,7 @@ final class RunViewController: UIViewController {
     private var photoRequest: Progress?
     private var photoSelectionID: UUID?
     private var isExporting = false
-    private var exportURL: URL?
+    private var exportDirectory: URL?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -55,6 +55,7 @@ final class RunViewController: UIViewController {
         let directionsLabel = sectionLabel("Directions")
         directionsView.font = .preferredFont(forTextStyle: .body)
         directionsView.adjustsFontForContentSizeCategory = true
+        directionsView.allowsEditingTextAttributes = true
         directionsView.backgroundColor = .secondarySystemBackground
         directionsView.layer.cornerRadius = 14
         directionsView.textContainerInset = UIEdgeInsets(top: 14, left: 12, bottom: 14, right: 12)
@@ -165,7 +166,7 @@ final class RunViewController: UIViewController {
         photoButton.isEnabled = !isExporting
 
         var export = UIButton.Configuration.filled()
-        export.title = isExporting ? "Creating Document…" : "Save Word Document"
+        export.title = isExporting ? "Creating Files…" : "Save Word Document and PNGs"
         export.image = UIImage(systemName: "square.and.arrow.down")
         export.imagePadding = 8
         export.buttonSize = .large
@@ -191,20 +192,20 @@ final class RunViewController: UIViewController {
 
     @objc private func exportDocument() {
         guard let map, exportButton.isEnabled else { return }
-        let directions = directionsView.text ?? ""
         view.endEditing(true)
+        let directions = NSAttributedString(attributedString: directionsView.attributedText)
         showStatus(nil)
         isExporting = true
         updateControls()
 
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try RunExport.makeDocument(map: map, directions: directions) }
+                Result { try RunExport.makeFiles(map: map, directions: directions) }
             }.value
 
             guard let self else {
-                if case let .success(url) = result {
-                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                if case let .success(urls) = result, let directory = urls.first?.deletingLastPathComponent() {
+                    try? FileManager.default.removeItem(at: directory)
                 }
                 return
             }
@@ -213,9 +214,9 @@ final class RunViewController: UIViewController {
             updateControls()
 
             switch result {
-            case let .success(url):
-                exportURL = url
-                let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+            case let .success(urls):
+                exportDirectory = urls.first?.deletingLastPathComponent()
+                let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
                 picker.delegate = self
                 present(picker, animated: true)
             case let .failure(error):
@@ -281,6 +282,7 @@ extension RunViewController: PHPickerViewControllerDelegate {
                           kCGImageSourceCreateThumbnailFromImageAlways: true,
                           kCGImageSourceCreateThumbnailWithTransform: true,
                           kCGImageSourceThumbnailMaxPixelSize: 1080,
+                          kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR,
                       ] as CFDictionary) else { return nil }
                 return UIImage(cgImage: image)
             }
@@ -315,8 +317,8 @@ extension RunViewController: UIDocumentPickerDelegate {
     }
 
     private func removeTemporaryExport() {
-        guard let exportURL else { return }
-        try? FileManager.default.removeItem(at: exportURL.deletingLastPathComponent())
-        self.exportURL = nil
+        guard let exportDirectory else { return }
+        try? FileManager.default.removeItem(at: exportDirectory)
+        self.exportDirectory = nil
     }
 }

@@ -44,20 +44,21 @@ enum WordDocument {
     }
 
     private static func page(index: Int, name: String, pageBreak: Bool) -> String {
-        // A page-relative anchor lets the full-height image fit without consuming any line height.
+        // Scale both Letter images to 99% to leave room for the inline paragraph's line metrics.
         // DrawingML uses 914,400 EMUs per inch.
-        let width = 7_772_400
-        let height = 10_058_400
+        let width = 7_772_400 * 99 / 100
+        let height = 10_058_400 * 99 / 100
         return """
         <w:p>
-          <w:pPr>\(pageBreak ? "<w:pageBreakBefore/>" : "")<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr>
-          <w:r><w:drawing>
-            <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">
-              <wp:simplePos x="0" y="0"/>
-              <wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>
-              <wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>
+          <w:pPr>
+            \(pageBreak ? "<w:pageBreakBefore/>" : "")
+            <w:spacing w:before="0" w:after="0"/>
+            <w:jc w:val="center"/>
+            <w:rPr><w:sz w:val="2"/></w:rPr>
+          </w:pPr>
+          <w:r><w:rPr><w:sz w:val="2"/></w:rPr><w:drawing>
+            <wp:inline distT="0" distB="0" distL="0" distR="0">
               <wp:extent cx="\(width)" cy="\(height)"/>
-              <wp:wrapNone/>
               <wp:docPr id="\(index)" name="\(name)" descr="3 by 3 grid of the \(name.lowercased())"/>
               <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
                 <pic:pic>
@@ -69,7 +70,7 @@ enum WordDocument {
                   </pic:spPr>
                 </pic:pic>
               </a:graphicData></a:graphic>
-            </wp:anchor>
+            </wp:inline>
           </w:drawing></w:r>
         </w:p>
         """

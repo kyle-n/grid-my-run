@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum RunExport {
     static let dpi = 300
     static let pageSize = CGSize(width: 2550, height: 3300)
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     private static let margin: CGFloat = 45
     private static let gutter: CGFloat = 30
@@ -14,7 +15,7 @@ enum RunExport {
         height: (pageSize.height - 2 * margin - 2 * gutter) / 3
     )
 
-    static func makeDocument(map: UIImage, directions: String) throws -> URL {
+    static func makeFiles(map: UIImage, directions: NSAttributedString) throws -> [URL] {
         let mapGrid = try autoreleasepool { try gridPNG(for: map) }
         let directionsGrid = try autoreleasepool {
             let tile = try directionsPNG(directions)
@@ -24,11 +25,20 @@ enum RunExport {
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let file = directory.appendingPathComponent("Grid My Run.docx")
+        // Files can reject the entire batch when any destination filename already exists.
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH-mm-ss.SSS"
+        let name = "Grid My Run \(formatter.string(from: .now))"
+        let documentURL = directory.appendingPathComponent("\(name).docx")
+        let mapURL = directory.appendingPathComponent("\(name) - Map Grid.png")
+        let directionsURL = directory.appendingPathComponent("\(name) - Directions Grid.png")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-            try WordDocument.write(mapGrid: mapGrid, directionsGrid: directionsGrid, to: file)
-            return file
+            try WordDocument.write(mapGrid: mapGrid, directionsGrid: directionsGrid, to: documentURL)
+            try mapGrid.write(to: mapURL)
+            try directionsGrid.write(to: directionsURL)
+            return [documentURL, mapURL, directionsURL]
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -40,11 +50,12 @@ enum RunExport {
 
         let scale = min(tileSize.width / image.size.width, tileSize.height / image.size.height)
         let drawSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let page = renderer(size: pageSize).image { context in
-            let canvas = context.cgContext
-            canvas.setFillColor(gray: 1, alpha: 1)
-            canvas.fill(CGRect(origin: .zero, size: pageSize))
+        return try renderPNG(size: pageSize) { canvas in
+            canvas.translateBy(x: 0, y: pageSize.height)
+            canvas.scaleBy(x: 1, y: -1)
             canvas.interpolationQuality = .high
+            UIGraphicsPushContext(canvas)
+            defer { UIGraphicsPopContext() }
 
             for row in 0..<3 {
                 for column in 0..<3 {
@@ -59,28 +70,31 @@ enum RunExport {
                 }
             }
         }
-        return try pngData(for: page)
     }
 
-    static func directionsPNG(_ directions: String) throws -> Data {
+    static func directionsPNG(_ directions: NSAttributedString) throws -> Data {
         let side = tileSize.width
         let size = CGSize(width: side, height: side)
         let padding: CGFloat = 24
         let bounds = CGRect(x: padding, y: padding, width: side - 2 * padding, height: side - 2 * padding)
         let path = CGPath(rect: bounds, transform: nil)
-        let text = directions
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n") + "\u{200B}"
-        let textLength = text.utf16.count
+        let text = NSMutableAttributedString(string: directions.string + "\u{200B}")
+        let textLength = text.length
+        let range = NSRange(location: 0, length: textLength)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
+        text.addAttributes([.foregroundColor: UIColor.black, .paragraphStyle: paragraph], range: range)
+
+        let paperTraits = UITraitCollection(userInterfaceStyle: .light)
+        directions.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: directions.length)) { value, span, _ in
+            if let ink = value as? UIColor {
+                text.addAttribute(.foregroundColor, value: ink.resolvedColor(with: paperTraits), range: span)
+            }
+        }
 
         func layout(fontSize: CGFloat) -> CTFrame {
-            let attributed = NSAttributedString(string: text, attributes: [
-                .font: UIFont.systemFont(ofSize: fontSize, weight: .medium),
-                .foregroundColor: UIColor.black,
-                .paragraphStyle: paragraph,
-            ])
+            text.addAttribute(.font, value: UIFont.systemFont(ofSize: fontSize, weight: .medium), range: range)
+            let attributed = NSAttributedString(attributedString: text)
             let setter = CTFramesetterCreateWithAttributedString(attributed)
             return CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), path, nil)
         }
@@ -105,29 +119,28 @@ enum RunExport {
             }
         }
 
-        let image = renderer(size: size).image { context in
-            let canvas = context.cgContext
-            canvas.setFillColor(gray: 1, alpha: 1)
-            canvas.fill(CGRect(origin: .zero, size: size))
-            canvas.translateBy(x: 0, y: side)
-            canvas.scaleBy(x: 1, y: -1)
-            canvas.textMatrix = .identity
+        return try renderPNG(size: size) { canvas in
             CTFrameDraw(bestFrame, canvas)
         }
-        return try pngData(for: image)
     }
 
-    private static func renderer(size: CGSize) -> UIGraphicsImageRenderer {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        format.preferredRange = .standard
-        return UIGraphicsImageRenderer(size: size, format: format)
-    }
+    private static func renderPNG(size: CGSize, draw: (CGContext) -> Void) throws -> Data {
+        guard let canvas = CGContext(
+            data: nil,
+            width: Int(size.width),
+            height: Int(size.height),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { throw ExportError.invalidImage }
 
-    private static func pngData(for image: UIImage) throws -> Data {
+        canvas.setFillColor(gray: 1, alpha: 1)
+        canvas.fill(CGRect(origin: .zero, size: size))
+        draw(canvas)
+
         let result = NSMutableData()
-        guard let raster = image.cgImage,
+        guard let raster = canvas.makeImage(),
               let destination = CGImageDestinationCreateWithData(result, UTType.png.identifier as CFString, 1, nil)
         else { throw ExportError.invalidImage }
 
