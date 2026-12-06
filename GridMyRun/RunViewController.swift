@@ -166,7 +166,7 @@ final class RunViewController: UIViewController {
         photoButton.isEnabled = !isExporting
 
         var export = UIButton.Configuration.filled()
-        export.title = isExporting ? "Creating Files…" : "Save Word Document and PNGs"
+        export.title = isExporting ? "Creating Document…" : "Save Word Document"
         export.image = UIImage(systemName: "square.and.arrow.down")
         export.imagePadding = 8
         export.buttonSize = .large
@@ -200,12 +200,12 @@ final class RunViewController: UIViewController {
 
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try RunExport.makeFiles(map: map, directions: directions) }
+                Result { try RunExport.makeDocument(map: map, directions: directions) }
             }.value
 
             guard let self else {
-                if case let .success(urls) = result, let directory = urls.first?.deletingLastPathComponent() {
-                    try? FileManager.default.removeItem(at: directory)
+                if case let .success(url) = result {
+                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
                 }
                 return
             }
@@ -214,9 +214,9 @@ final class RunViewController: UIViewController {
             updateControls()
 
             switch result {
-            case let .success(urls):
-                exportDirectory = urls.first?.deletingLastPathComponent()
-                let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
+            case let .success(url):
+                exportDirectory = url.deletingLastPathComponent()
+                let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
                 picker.delegate = self
                 present(picker, animated: true)
             case let .failure(error):

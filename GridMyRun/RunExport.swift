@@ -15,7 +15,7 @@ enum RunExport {
         height: (pageSize.height - 2 * margin - 2 * gutter) / 3
     )
 
-    static func makeFiles(map: UIImage, directions: NSAttributedString) throws -> [URL] {
+    static func makeDocument(map: UIImage, directions: NSAttributedString) throws -> URL {
         let mapGrid = try autoreleasepool { try gridPNG(for: map) }
         let directionsGrid = try autoreleasepool {
             let tile = try directionsPNG(directions)
@@ -25,20 +25,15 @@ enum RunExport {
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        // Files can reject the entire batch when any destination filename already exists.
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss.SSS"
         let name = "Grid My Run \(formatter.string(from: .now))"
         let documentURL = directory.appendingPathComponent("\(name).docx")
-        let mapURL = directory.appendingPathComponent("\(name) - Map Grid.png")
-        let directionsURL = directory.appendingPathComponent("\(name) - Directions Grid.png")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             try WordDocument.write(mapGrid: mapGrid, directionsGrid: directionsGrid, to: documentURL)
-            try mapGrid.write(to: mapURL)
-            try directionsGrid.write(to: directionsURL)
-            return [documentURL, mapURL, directionsURL]
+            return documentURL
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
